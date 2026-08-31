@@ -1,0 +1,242 @@
+```javascript
+// =============================================================
+// AiAnt Visual Layer
+// Неоновые лучи, лазеры, светящееся ядро и след
+// Не влияет на симуляцию и контракт /state
+// =============================================================
+
+// Все функции используют глобальные переменные:
+// c, ctx, rp, T, state, getBeamTargetFood, lerp, dist
+
+function drawTargetLine() {
+    if (!state || !state.target) return;
+
+    const t = state.target;
+    if (typeof t.x !== 'number' || typeof t.y !== 'number') return;
+
+    let color = 'rgba(255,215,110,0.45)';
+    let glowColor = 'rgba(255,240,150,0.8)';
+
+    if (t.kind === 'home') {
+        color = 'rgba(120,197,255,0.55)';
+        glowColor = 'rgba(160,235,255,0.9)';
+    } else if (t.kind === 'memory') {
+        color = 'rgba(212,129,255,0.65)';
+        glowColor = 'rgba(230,150,255,0.9)';
+    } else if (t.kind === 'explore') {
+        color = 'rgba(180,255,220,0.5)';
+        glowColor = 'rgba(200,255,230,0.85)';
+    }
+
+    const pulse = 0.8 + 0.2 * Math.sin(T * 6.0);
+
+    ctx.save();
+    ctx.shadowColor = glowColor;
+    ctx.shadowBlur = 12 * pulse;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.8 * pulse;
+    ctx.setLineDash([8, 10]);
+    ctx.lineDashOffset = -T * 22;
+    ctx.beginPath();
+    ctx.moveTo(rp.x, rp.y);
+    ctx.lineTo(t.x, t.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+}
+
+function drawCaptureBeam() {
+    if (typeof getBeamTargetFood !== 'function') return;
+    const food = getBeamTargetFood(state);
+    if (!food) return;
+
+    const pulse = 0.78 + 0.22 * Math.sin(T * 8.0);
+    const beamColor = '#ffd84d';
+    const haloColor = '#fff1a6';
+    const beamWidth = 1.6 + 0.8 * pulse;
+
+    ctx.save();
+    ctx.shadowColor = haloColor;
+    ctx.shadowBlur = 18 * pulse;
+
+    const g = ctx.createLinearGradient(rp.x, rp.y, food.x, food.y);
+    g.addColorStop(0, 'rgba(255,216,77,0.16)');
+    g.addColorStop(0.55, 'rgba(255,216,77,0.85)');
+    g.addColorStop(1, 'rgba(255,240,150,0.95)');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = beamWidth;
+    ctx.beginPath();
+    ctx.moveTo(rp.x, rp.y);
+    ctx.lineTo(food.x, food.y);
+    ctx.stroke();
+
+    // внешний мягкий ореол
+    ctx.strokeStyle = 'rgba(255,245,185,0.22)';
+    ctx.lineWidth = beamWidth * 3.4;
+    ctx.beginPath();
+    ctx.moveTo(rp.x, rp.y);
+    ctx.lineTo(food.x, food.y);
+    ctx.stroke();
+
+    const fx = lerp(food.x, rp.x, 0.06 + 0.03 * pulse);
+    const fy = lerp(food.y, rp.y, 0.06 + 0.03 * pulse);
+
+    const targetGlow = ctx.createRadialGradient(fx, fy, 0, fx, fy, 24);
+    targetGlow.addColorStop(0, 'rgba(255,245,185,0.5)');
+    targetGlow.addColorStop(1, 'rgba(255,245,185,0)');
+    ctx.fillStyle = targetGlow;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 24, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = haloColor;
+    ctx.beginPath();
+    ctx.arc(fx, fy, 2.6 + pulse * 1.4, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+}
+
+function getBeamTargetHazard(st) {
+    if (!st || !Array.isArray(st.hazards) || st.hazards.length === 0) return null;
+    if (st.mode !== 'escape' && st.mode !== 'returnhome') return null;
+
+    let best = null;
+    let bestD = Infinity;
+
+    for (const h of st.hazards) {
+        if (!h || typeof h.x !== 'number' || typeof h.y !== 'number') continue;
+        const d = dist(rp.x, rp.y, h.x, h.y);
+        if (d > 350) continue;
+        if (d < bestD) {
+            bestD = d;
+            best = {x: h.x, y: h.y, d};
+        }
+    }
+    return best;
+}
+
+function drawHazardBeam() {
+    const hazard = getBeamTargetHazard(state);
+    if (!hazard) return;
+
+    const pulse = 0.75 + 0.25 * Math.sin(T * 7.5);
+    ctx.save();
+    ctx.shadowColor = 'rgba(255,70,70,0.9)';
+    ctx.shadowBlur = 16 * pulse;
+
+    const g = ctx.createLinearGradient(rp.x, rp.y, hazard.x, hazard.y);
+    g.addColorStop(0, 'rgba(255,70,70,0.15)');
+    g.addColorStop(0.6, 'rgba(255,70,70,0.75)');
+    g.addColorStop(1, 'rgba(255,120,120,0.95)');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 1.8 * pulse;
+    ctx.beginPath();
+    ctx.moveTo(rp.x, rp.y);
+    ctx.lineTo(hazard.x, hazard.y);
+    ctx.stroke();
+
+    ctx.restore();
+}
+
+function drawAnt() {
+    const x = rp.x;
+    const y = rp.y;
+    const angle = rp.dir * Math.PI / 180;
+
+    const drive = getDominantDriveVisual(state);
+    const modeClr = getModeColor(state);
+    const clr = mixHex(modeClr, drive.color, 0.74);
+    const pulse = 0.82 + drive.pulse * Math.abs(Math.sin(T * (drive.key === 'fear' ? 7.5 : 3.5)));
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+
+    // внешняя аура
+    const auraR = 30 + 8 * pulse;
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, auraR);
+    g.addColorStop(0, colorAlpha(clr, 0.22 + 0.06 * pulse));
+    g.addColorStop(0.58, colorAlpha(clr, 0.10 + 0.04 * pulse));
+    g.addColorStop(1, colorAlpha(clr, 0));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, auraR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // пульсация страха
+    if (drive.key === 'fear') {
+        ctx.strokeStyle = colorAlpha(clr, 0.30 + 0.14 * pulse);
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(0, 0, auraR * (0.82 + 0.1 * Math.sin(T * 11.0)), 0, Math.PI * 2);
+        ctx.stroke();
+    }
+
+    // лапки
+    ctx.strokeStyle = colorAlpha(clr, 0.7);
+    ctx.lineWidth = 1.6;
+    [[-8,-1],[-8,1],[0,-1],[0,1],[8,-1],[8,1]].forEach(p => {
+        const bx = p[0];
+        const by = p[1] * 9;
+        ctx.beginPath();
+        ctx.moveTo(bx, by);
+        ctx.lineTo(bx + 12, by + p[1] * 10);
+        ctx.stroke();
+    });
+
+    // тело
+    ctx.fillStyle = mixHex('#0d1410', clr, 0.18);
+    ctx.strokeStyle = colorAlpha(clr, 0.58 + 0.16 * pulse);
+    ctx.lineWidth = 1.25;
+
+    ctx.beginPath();
+    ctx.ellipse(-12, 0, 12, 8.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(2, 0, 14, 9.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.ellipse(18, 0, 10, 7, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // внутреннее свечение тела
+    const bodyGlow = ctx.createLinearGradient(-20, 0, 26, 0);
+    bodyGlow.addColorStop(0, colorAlpha(clr, 0.08));
+    bodyGlow.addColorStop(0.5, colorAlpha(clr, 0.25));
+    bodyGlow.addColorStop(1, colorAlpha(clr, 0.10));
+    ctx.fillStyle = bodyGlow;
+    ctx.beginPath();
+    ctx.ellipse(2, 0, 15, 10, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // светящееся ядро
+    const coreGlow = ctx.createRadialGradient(2, 0, 0, 2, 0, 8);
+    coreGlow.addColorStop(0, 'rgba(255,255,255,0.95)');
+    coreGlow.addColorStop(0.3, colorAlpha(clr, 0.9));
+    coreGlow.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = coreGlow;
+    ctx.beginPath();
+    ctx.arc(2, 0, 8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // глаза
+    ctx.fillStyle = clr;
+    ctx.beginPath();
+    ctx.arc(24, -6, 2.2, 0, Math.PI * 2);
+    ctx.arc(24, 6, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    // усики
+    ctx.strokeStyle = colorAlpha(clr, 0.88);
+    ctx.beginPath();
+    ctx.moveTo(18, -2);
+    ctx.quadraticCurveTo(25, -12, 30, -16);
+    ctx.moveTo(18, 2);
+    ctx.quadraticCurveTo(25, 12, 30, 16);
+    ctx.stroke();
